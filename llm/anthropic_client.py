@@ -1,0 +1,102 @@
+"""
+Implementacja LLMClient dla Anthropic (Claude).
+
+Główne różnice vs OpenAI:
+- system prompt jest osobnym parametrem, nie częścią messages
+- tool_calls są w blokach content (nie osobnym polem)
+- wynik narzędzia ma role="user" z type="tool_result" (nie role="tool")
+- narzędzia mają format "input_schema" zamiast "parameters"
+"""
+import json
+import os
+
+import anthropic
+
+from llm.base import LLMClient, LLMResponse, ToolCall
+
+DEFAULT_MODEL = "claude-haiku-4-5"
+
+
+def _openai_tool_to_anthropic(tool: dict) -> dict:
+    """Konwertuje schemat narzędzia z formatu OpenAI na format Anthropic."""
+    fn = tool["function"]
+    return {
+        "name": fn["name"],
+        "description": fn.get("description", ""),
+        "input_schema": fn["parameters"],
+    }
+
+
+def _split_system(messages: list[dict]) -> tuple[str | None, list[dict]]:
+    """Wydziela system prompt z listy wiadomości (Anthropic wymaga go osobno)."""
+    system = None
+    rest = []
+    for m in messages:
+        if m["role"] == "system":
+            system = m["content"]
+        else:
+            rest.append(m)
+    return system, rest
+
+
+class AnthropicClient(LLMClient):
+    def __init__(self, model: str = DEFAULT_MODEL, api_key: str | None = None):
+        self.model = model
+        self._client = anthropic.Anthropic(api_key=api_key or os.getenv("ANTHROPIC_API_KEY", ""))
+
+    def chat(
+        self,
+        messages: list[dict],
+        tools: list[dict] | None = None,
+        model: str | None = None,
+    ) -> LLMResponse:
+        system, msgs = _split_system(messages)
+
+        kwargs = {
+            "model": model or self.model,
+            "max_tokens": 4096,
+            "messages": msgs,
+        }
+        if system:
+            kwargs["system"] = system
+        if tools:
+            kwargs["tools"] = [_openai_tool_to_anthropic(t) for t in tools]
+
+        response = self._client.messages.create(**kwargs)
+
+        tool_calls = []
+        text_content = None
+
+        for block in response.content:
+            if block.type == "tool_use":
+                tool_calls.append(ToolCall(
+                    id=block.id,
+                    name=block.name,
+                    arguments=block.input,
+                ))
+            elif block.type == "text":
+                text_content = block.text
+
+        return LLMResponse(
+            content=text_content,
+            tool_calls=tool_calls,
+            raw=response,
+        )
+
+    def tool_result_message(self, tool_call_id: str, result: str) -> dict:
+        # Anthropic: wynik narzędzia to wiadomość "user" z blokiem tool_result
+        return {
+            "role": "user",
+            "content": [{
+                "type": "tool_result",
+                "tool_use_id": tool_call_id,
+                "content": result,
+            }],
+        }
+
+    def assistant_message(self, raw_response: object) -> dict:
+        # Anthropic: wiadomość asystenta to lista bloków content z oryginalnej odpowiedzi
+        return {
+            "role": "assistant",
+            "content": raw_response.content,
+        }
