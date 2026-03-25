@@ -4,6 +4,7 @@ Wspólne funkcje do komunikacji z hubem i pomocnicze narzędzia.
 """
 import csv
 import io
+import logging
 import math
 import os
 import time
@@ -13,25 +14,69 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
+log = logging.getLogger(__name__)
+
 HUB_BASE = "https://hub.ag3nts.org"
 VERIFY_URL = f"{HUB_BASE}/verify"
 API_KEY = os.getenv("AIDEVS_API_KEY", "")
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
 ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "")
 
-
 # ---------------------------------------------------------------------------
 # Hub communication
 # ---------------------------------------------------------------------------
+
+def hub_post_with_retry(url: str, payload: dict, max_retries: int = 5) -> dict:
+    """
+    POST JSON na url z automatycznym retry.
+    - HTTP 503: exponential backoff (5s, 10s, 20s, 40s, 80s)
+    - HTTP 429: czyta Retry-After / X-RateLimit-Reset i czeka dokładnie tyle
+    - Inne błędy HTTP: raise_for_status natychmiast
+    - Błędy sieciowe: retry co 5s
+    """
+    for attempt in range(max_retries + 1):
+        try:
+            resp = requests.post(url, json=payload, timeout=30)
+        except requests.RequestException as e:
+            if attempt < max_retries:
+                log.warning(f"[HUB] Błąd sieciowy: {e} — retry za 5s (próba {attempt + 1})")
+                time.sleep(5)
+                continue
+            raise
+
+        if resp.status_code == 503:
+            if attempt >= max_retries:
+                resp.raise_for_status()
+            wait = 5 * (2 ** attempt)  # 5, 10, 20, 40, 80 s
+            log.warning(f"[HUB] 503 — retry za {wait}s (próba {attempt + 1}/{max_retries})")
+            time.sleep(wait)
+            continue
+
+        if resp.status_code == 429:
+            reset = resp.headers.get("X-RateLimit-Reset")
+            retry_after = resp.headers.get("Retry-After")
+            if reset:
+                wait = max(int(reset) - int(time.time()) + 1, 1)
+            elif retry_after:
+                wait = int(retry_after)
+            else:
+                wait = 10
+            log.warning(f"[HUB] 429 rate limit — retry za {wait}s (próba {attempt + 1})")
+            time.sleep(wait)
+            continue
+
+        resp.raise_for_status()
+        return resp.json()
+
+    raise RuntimeError(f"hub_post_with_retry: przekroczono {max_retries} prób dla {url}")
+
 
 def send_answer(task: str, answer, api_key: str = API_KEY) -> dict:
     """Wysyła odpowiedź do Centrali i zwraca odpowiedź z flagą."""
     if not api_key:
         raise ValueError("Brak klucza API. Ustaw zmienną środowiskową AIDEVS_API_KEY.")
     payload = {"apikey": api_key, "task": task, "answer": answer}
-    response = requests.post(VERIFY_URL, json=payload)
-    response.raise_for_status()
-    result = response.json()
+    result = hub_post_with_retry(VERIFY_URL, payload)
     print(f"[HUB] Odpowiedź: {result}")
     return result
 
@@ -61,9 +106,7 @@ def fetch_csv(url: str) -> list[dict]:
 def post_api(endpoint: str, payload: dict) -> dict:
     """Wysyła POST z JSON body i zwraca odpowiedź jako słownik."""
     url = f"{HUB_BASE}{endpoint}"
-    response = requests.post(url, json=payload)
-    response.raise_for_status()
-    return response.json()
+    return hub_post_with_retry(url, payload)
 
 
 # ---------------------------------------------------------------------------

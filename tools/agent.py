@@ -57,6 +57,22 @@ def run_agent(
         for tool_call in response.tool_calls:
             print(f"[{i+1}] Agent wywołuje: {tool_call.name}({tool_call.arguments})")
 
+            # Guard: model mógł "zahallucynować" nazwę narzędzia — zamiast KeyError
+            # zwracamy błąd do modelu, który może się poprawić w następnej iteracji.
+            if tool_call.name not in tools_registry:
+                error_msg = (
+                    f"Nieznane narzędzie: '{tool_call.name}'. "
+                    f"Dostępne: {list(tools_registry.keys())}"
+                )
+                print(f"     [UWAGA] {error_msg}")
+                messages.append(
+                    client.tool_result_message(
+                        tool_call.id,
+                        json.dumps({"error": error_msg}, ensure_ascii=False),
+                    )
+                )
+                continue
+
             handler = tools_registry[tool_call.name]["handler"]
             result = handler(tool_call.arguments)
 

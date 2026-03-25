@@ -6,13 +6,17 @@ Główne różnice vs OpenAI:
 - tool_calls są w blokach content (nie osobnym polem)
 - wynik narzędzia ma role="user" z type="tool_result" (nie role="tool")
 - narzędzia mają format "input_schema" zamiast "parameters"
+- system prompt owijany w cache_control dla prompt cachingu (oszczędność 50-90% kosztu inputu)
 """
 import json
+import logging
 import os
 
 import anthropic
 
 from llm.base import LLMClient, LLMResponse, ToolCall
+
+log = logging.getLogger(__name__)
 
 DEFAULT_MODEL = "claude-haiku-4-5"
 
@@ -58,11 +62,24 @@ class AnthropicClient(LLMClient):
             "messages": msgs,
         }
         if system:
-            kwargs["system"] = system
+            # cache_control: ephemeral — Anthropic cache'uje prompt na 5 min.
+            # Przy wielokrotnych wywołaniach z tym samym system promptem oszczędza
+            # 50-90% kosztów tokenów wejściowych (wymaga min. 1024 tokenów).
+            kwargs["system"] = [
+                {"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}
+            ]
         if tools:
             kwargs["tools"] = [_openai_tool_to_anthropic(t) for t in tools]
 
         response = self._client.messages.create(**kwargs)
+
+        usage = response.usage
+        log.info(
+            f"[Anthropic] tokens — input: {usage.input_tokens}, "
+            f"output: {usage.output_tokens}, "
+            f"cached_input: {getattr(usage, 'cache_read_input_tokens', 0)}, "
+            f"cache_write: {getattr(usage, 'cache_creation_input_tokens', 0)}"
+        )
 
         tool_calls = []
         text_content = None

@@ -2,11 +2,14 @@
 Implementacja LLMClient dla OpenAI.
 """
 import json
+import logging
 import os
 
 from openai import OpenAI
 
 from llm.base import LLMClient, LLMResponse, ToolCall
+
+log = logging.getLogger(__name__)
 
 DEFAULT_MODEL = "gpt-4o-mini"
 
@@ -33,6 +36,16 @@ class OpenAIClient(LLMClient):
             kwargs["response_format"] = response_format
 
         response = self._client.chat.completions.create(**kwargs)
+
+        usage = response.usage
+        cached = 0
+        if hasattr(usage, "prompt_tokens_details") and usage.prompt_tokens_details:
+            cached = getattr(usage.prompt_tokens_details, "cached_tokens", 0) or 0
+        log.info(
+            f"[OpenAI] tokens — prompt: {usage.prompt_tokens}, "
+            f"completion: {usage.completion_tokens}, cached: {cached}"
+        )
+
         msg = response.choices[0].message
 
         tool_calls = []
@@ -60,5 +73,19 @@ class OpenAIClient(LLMClient):
         }
 
     def assistant_message(self, raw_response: object) -> dict:
-        # OpenAI wymaga żeby oryginalna odpowiedź (z tool_calls) była w historii
-        return raw_response
+        """Konwertuje ChatCompletionMessage SDK object na plain dict (wire format OpenAI)."""
+        msg = raw_response
+        result: dict = {"role": msg.role, "content": msg.content}
+        if msg.tool_calls:
+            result["tool_calls"] = [
+                {
+                    "id": tc.id,
+                    "type": "function",
+                    "function": {
+                        "name": tc.function.name,
+                        "arguments": tc.function.arguments,  # już JSON string — nie rób json.dumps()
+                    },
+                }
+                for tc in msg.tool_calls
+            ]
+        return result
