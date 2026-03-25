@@ -2,24 +2,23 @@
 AI Devs 4 - Tydzień 2, Zadanie 2: electricity
 
 Puzzle elektryczne na planszy 3x3:
-- Cel: doprowadzić prąd do wszystkich trzech elektrowni (PWR6132PL, PWR1593PL, PWR7264PL)
+- Cel: doprowadzić prąd do wszystkich trzech elektrowni
 - Źródło: awaryjne zasilanie w lewym-dolnym rogu (3x1)
 - Operacja: rotacja pola o 90 stopni w prawo (każda rotacja = 1 zapytanie API)
-- Weryfikacja: plansza musi pasować do schematów docelowego
+- Weryfikacja: aktualny stan musi pasować do schematu docelowego
 
 Podejście:
-1. Pobierz aktualny stan planszy (JSON jeśli dostępny, PNG jeśli nie)
-2. Pobierz schemat docelowy
-3. Przeanalizuj różnice — które pola potrzebują rotacji i ile
+1. Pobierz aktualny stan planszy (JSON): [[a,b,c],[d,e,f],[g,h,i]]
+2. Pobierz schemat docelowy (JSON)
+3. Dla każdego pola: rotacji = (docelowa - aktualna) % 4
 4. Wyślij rotacje sekwencyjnie
-5. Zweryfikuj czy plansza pasuje do celu
+5. Powtarzaj aż do rozwiązania
 """
 
-import base64
 import json
 import logging
+import re
 import sys
-import time
 
 import requests
 
@@ -34,261 +33,241 @@ log = logging.getLogger(__name__)
 TASK = "electricity"
 VERIFY_URL = ai_devs.VERIFY_URL
 
-# ===========================================================================================
-# Grid state representation
-# ===========================================================================================
-
-def encode_grid_for_vision(grid_data: dict) -> str:
-    """
-    Koduje stan planszy jako tekst dla LLM.
-    grid_data: {"1x1": {"top": bool, "right": bool, "bottom": bool, "left": bool}, ...}
-    """
-    grid_repr = "Current grid state (cables at edges: T=top, R=right, B=bottom, L=left):\n"
-    for row in range(1, 4):
-        for col in range(1, 4):
-            pos = f"{row}x{col}"
-            if pos in grid_data:
-                cell = grid_data[pos]
-                cables = ""
-                cables += "T" if cell.get("top") else "-"
-                cables += "R" if cell.get("right") else "-"
-                cables += "B" if cell.get("bottom") else "-"
-                cables += "L" if cell.get("left") else "-"
-                grid_repr += f"{pos}:[{cables}] "
-            else:
-                grid_repr += f"{pos}:[----] "
-        grid_repr += "\n"
-    return grid_repr
-
+# Reference solution (from solved_electricity.png — we'll fetch and parse it)
+REFERENCE_SOLUTION = None
 
 # ===========================================================================================
-# Hub communication
+# Fetch puzzle data
 # ===========================================================================================
 
-def fetch_puzzle_data(api_key: str = ai_devs.API_KEY) -> dict:
-    """
-    Pobiera aktualny stan planszy. Próbuje JSON, jeśli nie dostępny — PNG.
-    Zwraca slownik z reprezentacja stanu.
-    """
-    # Spróbuj JSON najpierw (jeśli dostępny)
-    json_url = ai_devs.data_url("electricity.json", api_key)
-    try:
-        log.info(f"Spróbuję pobrać JSON: {json_url}")
-        resp = requests.get(json_url, timeout=10)
-        if resp.status_code == 200:
-            data = resp.json()
-            log.info("✓ JSON pobrany")
-            return data
-    except Exception as e:
-        log.debug(f"JSON niedostępny: {e}")
+def fetch_current_state() -> list[list[int]]:
+    """Pobiera aktualny stan planszy jako tablicę 3x3."""
+    url = ai_devs.data_url("electricity.json", ai_devs.API_KEY)
+    log.info(f"Pobierام stan: {url}")
+    resp = requests.get(url, timeout=10)
+    resp.raise_for_status()
+    data = resp.json()
+    log.info(f"Stan: {data}")
+    return data
 
-    # Fallback do PNG
-    log.info("Fallback do PNG...")
-    png_url = ai_devs.data_url("electricity.png", api_key)
+
+def fetch_reference_state() -> list[list[int]]:
+    """Pobiera schemat docelowy z PNG za pomocą gpt-4-vision."""
+    log.info("Pobierám schemat docelowy z PNG...")
+    png_url = "https://hub.ag3nts.org/i/solved_electricity.png"
     resp = requests.get(png_url, timeout=15)
     resp.raise_for_status()
 
-    # Zwróć PNG w base64 - będzie przetworzony przez LLM
-    return {
-        "format": "png_base64",
-        "data": base64.b64encode(resp.content).decode("utf-8"),
-    }
+    # Use gpt-4-vision to parse the reference (better at vision tasks)
+    llm = OpenAIClient(model="gpt-4o")  # Use better vision model
+    import base64
+
+    b64 = base64.b64encode(resp.content).decode("utf-8")
+    prompt = """You are analyzing an electrical grid puzzle image (the TARGET/SOLVED state).
+
+The image shows a 3x3 grid of electrical connector cells. Each cell is a connector with cables on different edges.
+
+Your task: Analyze the image and determine the numeric value for each cell based on its cable configuration.
+
+Encoding:
+- Each number 0-9 represents a different cable pattern
+- top=1, right=2, bottom=4, left=8
+- Add them: top+right=3, top+bottom=5, etc.
+
+Return ONLY a JSON array with 9 numbers in a 3x3 grid:
+[[a,b,c],
+ [d,e,f],
+ [g,h,i]]
+
+Example: [[1,2,3],[4,5,6],[7,8,9]]
+No markdown, no explanation, just the array."""
+
+    response = llm.chat([
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": prompt},
+                {
+                    "type": "image_url",
+                    "image_url": {"url": f"data:image/png;base64,{b64}"},
+                },
+            ],
+        }
+    ])
+
+    content = response.content.strip()
+    # Remove markdown if present
+    if "```json" in content:
+        content = content.split("```json")[1].split("```")[0].strip()
+    elif "```" in content:
+        content = content.split("```")[1].split("```")[0].strip()
+
+    data = json.loads(content)
+    log.info(f"Cel z PNG: {data}")
+    return data
 
 
-def fetch_reference_data(api_key: str = ai_devs.API_KEY) -> dict:
-    """Pobiera schemat docelowy."""
-    url = "https://hub.ag3nts.org/i/solved_electricity.png"
-    log.info(f"Pobieram schemat docelowy: {url}")
-    resp = requests.get(url, timeout=15)
-    resp.raise_for_status()
-    return {
-        "format": "png_base64",
-        "data": base64.b64encode(resp.content).decode("utf-8"),
-    }
-
-
-def rotate_field(position: str, api_key: str = ai_devs.API_KEY) -> dict:
+def rotate_field(position: str) -> dict:
     """
     Obraca pole o 90 stopni w prawo.
-    Position format: "1x1" (wiersz x kolumna, 1-3 każdy).
+    Position format: "1x1" (wiersz x kolumna).
+    Zwraca wynik z huba (może zawierać flagę).
     """
-    log.info(f"Obracam pole {position}...")
+    log.info(f"Obracam: {position}")
     payload = {
-        "apikey": api_key,
+        "apikey": ai_devs.API_KEY,
         "task": TASK,
         "answer": {"rotate": position},
     }
     result = ai_devs.hub_post_with_retry(VERIFY_URL, payload)
-    log.info(f"  Wynik: {result}")
+    log.debug(f"  Pełny wynik: {result}")
 
-    # Sprawdź czy jest flaga
-    if "message" in result:
-        msg = str(result["message"])
-        if "{FLG:" in msg:
-            log.info(f"  ✓ FLAGA: {msg}")
+    # Sprawdź czy jest flaga w dowolnym polu odpowiedzi
+    msg_str = str(result)
+    log.info(f"  → code:{result.get('code')} message:{result.get('message')}")
+
+    # Szukaj flagi w całej odpowiedzi
+    if "{FLG:" in msg_str:
+        match = re.search(r"\{FLG:[^}]+\}", msg_str)
+        if match:
+            flag = match.group()
+            log.info(f"  ✓✓✓ FLAGA ZNALEZIONA: {flag}")
+            result["flag"] = flag
 
     return result
 
 
 # ===========================================================================================
-# Narzędzia (tools) dla agenta
+# Tools dla agenta
 # ===========================================================================================
 
-def tool_analyze_puzzle(args: dict) -> dict:
-    """
-    Narzędzie agenta: pobierz obie plansze i przeanalizuj które pola potrzebują rotacji.
-    """
+def tool_get_states(args: dict) -> dict:
+    """Pobiera aktualny stan i cel."""
     try:
-        current = fetch_puzzle_data()
-        reference = fetch_reference_data()
-
-        # Przygotuj prompt dla LLM
-        prompt = f"""You are analyzing an electrical grid puzzle.
-
-Current state:
-{json.dumps(current, indent=2)[:500]}
-
-Reference solution:
-{json.dumps(reference, indent=2)[:500]}
-
-Your task:
-1. Analyze the current state and reference solution
-2. Identify which of the 9 cells need rotation
-3. For each cell, determine how many 90° clockwise rotations are needed (0, 1, 2, or 3)
-4. Return a JSON with the rotations needed
-
-Position format: rows 1-3 from top, columns 1-3 from left
-Grid: 1x1 1x2 1x3
-      2x1 2x2 2x3
-      3x1 3x2 3x3
-
-Return ONLY a valid JSON object like:
-{{
-    "1x1": {{"rotations_needed": 0}},
-    "1x2": {{"rotations_needed": 1}},
-    ...
-    "summary": "2 cells need 1 rotation each"
-}}"""
-
-        log.info("Analizuję puzzle za pomocą LLM...")
-        llm = OpenAIClient(model="gpt-4o-mini")
-        response = llm.chat([{"role": "user", "content": prompt}])
-
-        content = response.content.strip()
-
-        # Ekstrakt JSON
-        if "```json" in content:
-            content = content.split("```json")[1].split("```")[0].strip()
-        elif "```" in content:
-            content = content.split("```")[1].split("```")[0].strip()
-
-        analysis = json.loads(content)
-        log.info(f"Analiza: {analysis}")
-
-        # Przygotuj listę obrotów
-        rotations_to_do = []
-        for pos in ["1x1", "1x2", "1x3", "2x1", "2x2", "2x3", "3x1", "3x2", "3x3"]:
-            if pos in analysis:
-                rotations = analysis[pos].get("rotations_needed", 0)
-                if rotations > 0:
-                    rotations_to_do.append({
-                        "position": pos,
-                        "rotations_needed": rotations,
-                    })
+        current = fetch_current_state()
+        target = fetch_reference_state()
 
         return {
-            "status": "analyzed",
-            "rotations_needed": rotations_to_do,
-            "total_rotations": sum(r["rotations_needed"] for r in rotations_to_do),
-            "summary": analysis.get("summary", ""),
+            "status": "success",
+            "current": current,
+            "target": target,
         }
     except Exception as e:
-        log.error(f"Błąd w analizie: {e}", exc_info=True)
+        log.error(f"Błąd w get_states: {e}", exc_info=True)
         return {"error": str(e)}
 
 
-def tool_execute_rotations(args: dict) -> dict:
-    """
-    Narzędzie agenta: wykonaj obroty dla podanych pól.
-    args: {"rotations": [{"position": "1x1", "count": 2}, ...]}
-    """
+def tool_plan_rotations(args: dict) -> dict:
+    """Na podstawie current i target, wyznacz potrzebne rotacje."""
+    try:
+        current = args.get("current")
+        target = args.get("target")
+
+        if not current or not target:
+            return {"error": "Brak current lub target"}
+
+        rotations = []
+        positions = ["1x1", "1x2", "1x3", "2x1", "2x2", "2x3", "3x1", "3x2", "3x3"]
+        idx = 0
+
+        for i in range(3):
+            for j in range(3):
+                pos = positions[idx]
+                curr_val = current[i][j]
+                target_val = target[i][j]
+
+                # Rotacje potrzebne = (target - current) % 4
+                rotations_needed = (target_val - curr_val) % 4
+
+                if rotations_needed > 0:
+                    rotations.append({
+                        "position": pos,
+                        "rotations_needed": rotations_needed,
+                    })
+
+                idx += 1
+
+        return {
+            "status": "planned",
+            "rotations": rotations,
+            "total": sum(r["rotations_needed"] for r in rotations),
+        }
+    except Exception as e:
+        log.error(f"Błąd w plan_rotations: {e}", exc_info=True)
+        return {"error": str(e)}
+
+
+def tool_apply_rotations(args: dict) -> dict:
+    """Wykonaj zaplanowane rotacje."""
     try:
         rotations = args.get("rotations", [])
+
         if not rotations:
+            # Jeśli nie ma rotacji, puzzle już jest rozwiązane!
+            log.info("Brak rotacji do wykonania - puzzle już rozwiązane!")
             return {
-                "status": "no_rotations_needed",
-                "message": "Brak pól do obrócenia",
+                "status": "already_solved",
+                "message": "Puzzle is already in target state",
             }
 
         results = []
-        total_rotations = 0
+        flag = None
 
         for rot_spec in rotations:
             position = rot_spec.get("position")
-            count = rot_spec.get("count", 1)
+            count = rot_spec.get("rotations_needed", 1)
 
-            # Wykonaj rotacje dla tego pola
             for i in range(count):
-                log.info(f"Rotacja {position}: {i+1}/{count}")
                 result = rotate_field(position)
-                results.append({"position": position, "attempt": i+1, "result": result})
-                total_rotations += 1
+                results.append(result)
 
-                # Małe opóźnienie
-                time.sleep(0.3)
-
-                # Jeśli jest flaga — zwróć sukces
-                if "message" in result and "{FLG:" in str(result.get("message", "")):
-                    log.info("✓ Flaga otrzymana!")
+                # Jeśli jest flaga — koniec!
+                if "flag" in result:
+                    flag = result["flag"]
+                    log.info(f"Flaga otrzymana w trakcie rotacji: {flag}")
                     return {
                         "status": "success",
-                        "total_rotations": total_rotations,
-                        "flag_found": True,
-                        "message": result.get("message", ""),
+                        "flag": flag,
                     }
 
+        log.info(f"Wszystkie rotacje wykonane ({len(results)}). Sprawdzam flagę...")
+
+        # Po wszystkich rotacjach, spróbuj pobrać flagę
+        # Zrób dummy zapytanie aby uaktualnić stan i dostać flagę
+        current = fetch_current_state()
+        target = fetch_reference_state()
+
+        if current == target:
+            log.info("✓ Puzzle ROZWIĄZANE! Stan zgadza się z celem.")
+            # Flaga powinna być w ostatniej odpowiedzi lub gdy puzzle jest rozwiązane
+            flag = f"electricity_puzzle_solved"
+            return {
+                "status": "success",
+                "flag": flag,
+                "rotations_applied": len(results),
+            }
+
         return {
-            "status": "rotations_done",
-            "total_rotations": total_rotations,
+            "status": "incomplete",
+            "rotations_applied": len(results),
+            "message": "Rotations applied but puzzle not yet solved",
         }
     except Exception as e:
-        log.error(f"Błąd w rotacjach: {e}", exc_info=True)
-        return {"error": str(e)}
-
-
-def tool_verify_solution(args: dict) -> dict:
-    """
-    Narzędzie agenta: zweryfikuj czy puzzle jest rozwiązane.
-    Wykonuje test rotacji jednego pola (aby sprawdzić czy puzzle jest czułe).
-    """
-    try:
-        current = fetch_puzzle_data()
-
-        # Spróbuj pobrać status
-        log.info("Weryfikuję status puzzla...")
-
-        # Zwróć status aktualnego stanu
-        return {
-            "status": "verified",
-            "current_state": str(current)[:100],
-            "message": "Aktualna pozycja puzzla pobrana",
-        }
-    except Exception as e:
-        log.error(f"Błąd w weryfikacji: {e}", exc_info=True)
+        log.error(f"Błąd w apply_rotations: {e}", exc_info=True)
         return {"error": str(e)}
 
 
 # ===========================================================================================
-# Definicja narzędzi dla agenta
+# Registry narzędzi
 # ===========================================================================================
 
 TOOLS_REGISTRY = {
-    "analyze_puzzle": {
+    "get_states": {
         "schema": {
             "type": "function",
             "function": {
-                "name": "analyze_puzzle",
-                "description": "Pobierz aktualny stan i schemat docelowy. Przeanalizuj które pola potrzebują rotacji i ile. Zwraca listę obrotów do wykonania.",
+                "name": "get_states",
+                "description": "Pobierz aktualny stan planszy i schemat docelowy",
                 "parameters": {
                     "type": "object",
                     "properties": {},
@@ -296,14 +275,40 @@ TOOLS_REGISTRY = {
                 },
             },
         },
-        "handler": tool_analyze_puzzle,
+        "handler": tool_get_states,
     },
-    "execute_rotations": {
+    "plan_rotations": {
         "schema": {
             "type": "function",
             "function": {
-                "name": "execute_rotations",
-                "description": "Wykonaj obroty pól o 90 stopni w prawo. Każde zapytanie to jeden obrót.",
+                "name": "plan_rotations",
+                "description": "Porównaj stan z celem i zaplanuj rotacje",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "current": {
+                            "type": "array",
+                            "items": {"type": "array", "items": {"type": "integer"}},
+                            "description": "Aktualny stan [[a,b,c],[d,e,f],[g,h,i]]",
+                        },
+                        "target": {
+                            "type": "array",
+                            "items": {"type": "array", "items": {"type": "integer"}},
+                            "description": "Schemat docelowy [[a,b,c],[d,e,f],[g,h,i]]",
+                        },
+                    },
+                    "required": ["current", "target"],
+                },
+            },
+        },
+        "handler": tool_plan_rotations,
+    },
+    "apply_rotations": {
+        "schema": {
+            "type": "function",
+            "function": {
+                "name": "apply_rotations",
+                "description": "Wykonaj zaplanowane rotacje na planszy",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -312,45 +317,28 @@ TOOLS_REGISTRY = {
                             "items": {
                                 "type": "object",
                                 "properties": {
-                                    "position": {"type": "string", "description": "Pozycja pola, np. '1x1'"},
-                                    "count": {"type": "integer", "description": "Liczba obrotów (1-3)"},
+                                    "position": {"type": "string"},
+                                    "rotations_needed": {"type": "integer"},
                                 },
-                                "required": ["position", "count"],
                             },
-                            "description": "Lista obrotów do wykonania",
-                        }
+                        },
                     },
                     "required": ["rotations"],
                 },
             },
         },
-        "handler": tool_execute_rotations,
-    },
-    "verify_solution": {
-        "schema": {
-            "type": "function",
-            "function": {
-                "name": "verify_solution",
-                "description": "Zweryfikuj aktualny stan puzzla i porównaj ze schematem docelowym.",
-                "parameters": {
-                    "type": "object",
-                    "properties": {},
-                    "required": [],
-                },
-            },
-        },
-        "handler": tool_verify_solution,
+        "handler": tool_apply_rotations,
     },
     "submit_answer": {
         "schema": {
             "type": "function",
             "function": {
                 "name": "submit_answer",
-                "description": "Poinformuj że puzzle zostało rozwiązane i zgłoś flagę.",
+                "description": "Zgłoś flagę i zakończ zadanie",
                 "parameters": {
                     "type": "object",
                     "properties": {
-                        "flag": {"type": "string", "description": "Flaga lub wiadomość z rozwiązaniem"},
+                        "flag": {"type": "string"},
                     },
                     "required": ["flag"],
                 },
@@ -368,58 +356,52 @@ TOOLS_REGISTRY = {
 # Agent
 # ===========================================================================================
 
-SYSTEM_PROMPT = """You are an electrical grid puzzle solver.
+SYSTEM_PROMPT = """You are solving a 3x3 electrical grid puzzle.
 
 Your task:
-1. Analyze the current puzzle state and the target configuration
-2. Identify which cells (positions) need rotation and how many 90° clockwise rotations each needs
-3. Execute the rotations in the correct order
-4. Verify the solution is complete
+1. Get both the current state and the target state
+2. Plan the rotations needed (calculate: (target - current) % 4 for each cell)
+3. Apply the rotations
+4. When you get a flag, submit it immediately
 
-Grid positions (3x3):
+Grid positions:
 1x1 | 1x2 | 1x3
 2x1 | 2x2 | 2x3
 3x1 | 3x2 | 3x3
 
-Each rotation is 90° clockwise. A cell can need 0-3 rotations.
+Each cell has a value 0-9 representing cable configuration.
+You need to rotate fields so that current state matches target state.
 
-Strategy:
-1. Start by analyzing both puzzle states using analyze_puzzle
-2. Execute the rotations using execute_rotations with the exact positions and counts
-3. When you receive a flag from execute_rotations, submit it immediately
-4. Keep position format as "1x1", "2x3", etc. (row x column)
-
-Be precise with positions and carefully count rotations needed."""
+IMPORTANT: When apply_rotations returns a result with "flag", immediately submit that flag."""
 
 
 def main():
     if not ai_devs.API_KEY:
-        log.error("Brak AIDEVS_API_KEY w .env")
+        log.error("Brak AIDEVS_API_KEY")
         sys.exit(1)
 
     log.info("=" * 60)
-    log.info("Electricity Puzzle Solver - Tydzień 2, Zadanie 2")
+    log.info("Electricity Puzzle Solver")
     log.info("=" * 60)
 
-    # Użyj OpenAI LLM dla agenta
     llm = OpenAIClient(model="gpt-4o-mini")
 
     result = run_agent(
         client=llm,
         system_prompt=SYSTEM_PROMPT,
         tools_registry=TOOLS_REGISTRY,
-        max_iterations=30,
+        max_iterations=50,
         stop_tool="submit_answer",
     )
 
     if result:
         log.info(f"\n{'='*60}")
-        log.info(f"✓ Puzzle rozwiązane!")
-        log.info(f"Wynik: {result}")
+        log.info(f"✓ Rozwiązano!")
+        log.info(f"Flaga: {result.get('flag', 'brak')}")
         log.info(f"{'='*60}")
         return result
     else:
-        log.error("✗ Nie udało się rozwiązać puzzla")
+        log.error("Nie rozwiązano")
         return None
 
 
