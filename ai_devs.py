@@ -1,13 +1,22 @@
 """
 AI Devs 4 - moduł pomocniczy.
 Wspólne funkcje do komunikacji z hubem i pomocnicze narzędzia.
+
+Szybki przewodnik:
+  send_answer(task, answer)      → wyślij odpowiedź do Centrali
+  extract_flag(result)           → wyciągnij {FLG:...} z odpowiedzi
+  data_url(filename)             → URL do pliku danych na hubie
+  fetch_json/csv/text/bytes(url) → pobierz dane z URL
+  hub_post_with_retry(url, data) → POST z obsługą retry/rate-limit
 """
 import csv
 import io
 import logging
 import math
 import os
+import re
 import time
+from typing import Union
 
 import requests
 from dotenv import load_dotenv
@@ -15,6 +24,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 log = logging.getLogger(__name__)
+
 
 HUB_BASE = "https://hub.ag3nts.org"
 VERIFY_URL = f"{HUB_BASE}/verify"
@@ -77,8 +87,23 @@ def send_answer(task: str, answer, api_key: str = API_KEY) -> dict:
         raise ValueError("Brak klucza API. Ustaw zmienną środowiskową AIDEVS_API_KEY.")
     payload = {"apikey": api_key, "task": task, "answer": answer}
     result = hub_post_with_retry(VERIFY_URL, payload)
-    print(f"[HUB] Odpowiedź: {result}")
+    log.info("[HUB] Odpowiedź: %s", result)
     return result
+
+
+def extract_flag(result: Union[dict, str, None]) -> str | None:
+    """
+    Wyciąga flagę {FLG:...} z odpowiedzi huba lub dowolnego stringa.
+    Zwraca np. '{FLG:BUGGYSYSTEM}' lub None jeśli brak flagi.
+
+    Użycie:
+        result = ai_devs.send_answer(task, answer)
+        flag = ai_devs.extract_flag(result)
+        if flag:
+            log.info("Sukces! %s", flag)
+    """
+    match = re.search(r"\{FLG:[^}]+\}", str(result))
+    return match.group() if match else None
 
 
 def data_url(filename: str, api_key: str = API_KEY) -> str:
@@ -90,17 +115,31 @@ def data_url(filename: str, api_key: str = API_KEY) -> str:
 
 def fetch_json(url: str) -> dict | list:
     """Pobiera i parsuje JSON z podanego URL."""
-    response = requests.get(url)
+    response = requests.get(url, timeout=30)
     response.raise_for_status()
     return response.json()
 
 
 def fetch_csv(url: str) -> list[dict]:
     """Pobiera plik CSV i zwraca listę słowników (DictReader)."""
-    response = requests.get(url)
+    response = requests.get(url, timeout=30)
     response.raise_for_status()
     reader = csv.DictReader(io.StringIO(response.text))
     return list(reader)
+
+
+def fetch_text(url: str) -> str:
+    """Pobiera zawartość tekstową z URL (np. pliki .log, .txt)."""
+    response = requests.get(url, timeout=30)
+    response.raise_for_status()
+    return response.text
+
+
+def fetch_bytes(url: str, timeout: int = 120) -> bytes:
+    """Pobiera surowe bajty z URL (np. pliki .zip, .png, obrazy)."""
+    response = requests.get(url, timeout=timeout)
+    response.raise_for_status()
+    return response.content
 
 
 def post_api(endpoint: str, payload: dict) -> dict:

@@ -13,17 +13,13 @@ Podejście agentowe:
 - Agent kończy gdy hub zwróci flagę {FLG:...}
 """
 
-import csv
-import io
 import json
 import logging
-import re
 import sys
 import time
 
 import requests
 
-sys.path.insert(0, __import__("os").path.dirname(__import__("os").path.dirname(__import__("os").path.abspath(__file__))))
 import ai_devs
 from llm.openai_client import OpenAIClient
 
@@ -54,10 +50,7 @@ def fetch_items() -> list[dict]:
     """Pobiera świeżą listę towarów z CSV."""
     url = ai_devs.data_url("categorize.csv")
     log.info(f"Pobieram CSV: {url}")
-    resp = requests.get(url, timeout=15)
-    resp.raise_for_status()
-    reader = csv.DictReader(io.StringIO(resp.text))
-    items = list(reader)
+    items = ai_devs.fetch_csv(url)
     log.info(f"Pobrano {len(items)} towarów")
     for item in items:
         log.info(f"  [{item['code']}] {item['description']}")
@@ -103,11 +96,7 @@ def run_classification(prompt_template: str, items: list[dict]) -> dict:
         results.append({"item": item, "result": result})
 
         # Wykryj flagę
-        msg = str(result)
-        if "{FLG:" in msg:
-            match = re.search(r"\{FLG:[^}]+\}", msg)
-            if match:
-                flag = match.group()
+        flag = ai_devs.extract_flag(result) or flag
 
         # Kody odpowiedzi huba:
         # code=1, message="ACCEPTED" -> towar zaklasyfikowany OK, czekaj na kolejne
@@ -288,7 +277,7 @@ def main():
             log.info(f"\n{'='*60}")
             log.info(f"SUKCES! Flaga: {result['flag']}")
             log.info(f"{'='*60}")
-            return result["flag"]
+            return True
 
         # Błąd — poproś LLM o poprawę
         log.warning(f"Błąd klasyfikacji: {result['error']}")
@@ -299,8 +288,14 @@ def main():
         time.sleep(2)
 
     log.error(f"Nie udało się po {max_iterations} iteracjach")
-    return None
+    return False
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        sys.exit(0 if main() else 1)
+    except KeyboardInterrupt:
+        sys.exit(1)
+    except Exception as exc:
+        log.exception("Błąd: %s", exc)
+        sys.exit(1)

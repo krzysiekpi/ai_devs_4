@@ -3,14 +3,23 @@ Tydzień 1, Dzień 2 – zadanie findhim
 Podejście agentowe: LLM sam decyduje które narzędzia wywołać i w jakiej kolejności.
 """
 import json
+import logging
+import sys
 
 import ai_devs
 from llm.openai_client import OpenAIClient
-# from llm.anthropic_client import AnthropicClient  # ← jedna linia żeby zmienić provider
 from tools.agent import run_agent
 from tools.hub_tools import GET_PERSON_LOCATIONS, GET_ACCESS_LEVEL
 from tools.submit_tools import make_submit_tool
 from week1.d1_people import get_suspects
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(message)s",
+    datefmt="%H:%M:%S",
+)
+log = logging.getLogger(__name__)
+# from llm.anthropic_client import AnthropicClient  # ← jedna linia żeby zmienić provider
 
 # ---------------------------------------------------------------------------
 # Narzędzia tego zadania
@@ -48,7 +57,7 @@ def get_power_plants() -> list[dict]:
         {"city": city, "code": info["code"], "lat": coords[city][0], "lon": coords[city][1]}
         for city, info in raw.items()
     ]
-    print(f"Pobrano {len(plants)} elektrowni z koordynatami\n")
+    log.info(f"Pobrano {len(plants)} elektrowni z koordynatami")
     return plants
 
 
@@ -56,7 +65,10 @@ def enrich_with_distances(suspects: list[dict], plants: list[dict]) -> list[dict
     """Oblicza programistycznie odległość każdego podejrzanego od najbliższej elektrowni."""
     enriched = []
     for suspect in suspects:
-        locations = GET_PERSON_LOCATIONS["handler"](suspect)
+        locations = GET_PERSON_LOCATIONS["handler"](suspect) or []
+        if not locations:
+            log.warning(f"Brak lokalizacji dla {suspect.get('name')} {suspect.get('surname')} — pomijam")
+            continue
         best_plant, best_dist = None, float("inf")
         for loc in locations:
             lat = float(loc.get("latitude", loc.get("lat", 0)))
@@ -64,6 +76,9 @@ def enrich_with_distances(suspects: list[dict], plants: list[dict]) -> list[dict
             plant, dist = ai_devs.nearest_location(lat, lon, plants)
             if dist < best_dist:
                 best_dist, best_plant = dist, plant
+        if best_plant is None:
+            log.warning(f"Nie znaleziono elektrowni dla {suspect.get('name')} — pomijam")
+            continue
         enriched.append({
             **suspect,
             "closest_plant_code": best_plant["code"],
@@ -83,10 +98,13 @@ def main():
     plants = get_power_plants()
     enriched = enrich_with_distances(suspects, plants)
 
-    print("Odległości (posortowane):")
+    if not enriched:
+        log.error("Brak podejrzanych po wzbogaceniu — przerywam")
+        return False
+
+    log.info("Odległości (posortowane):")
     for s in enriched:
-        print(f"  {s['name']} {s['surname']}: {s['closest_plant_city']} ({s['closest_plant_code']}) — {s['distance_km']} km")
-    print()
+        log.info(f"  {s['name']} {s['surname']}: {s['closest_plant_city']} ({s['closest_plant_code']}) — {s['distance_km']} km")
 
     closest = enriched[0]
     system_prompt = f"""Jesteś agentem śledczym. Masz jeden cel: zgłosić podejrzanego który był najbliżej elektrowni.
@@ -102,12 +120,24 @@ Kroki:
 
 Jeśli submit_answer zwróci pole "error" — spróbuj z kolejną osobą z listy."""
 
-    run_agent(
+    result = run_agent(
         client=OpenAIClient(),          # ← zmień na AnthropicClient() żeby użyć Claude
         system_prompt=system_prompt,
         tools_registry=TOOLS_REGISTRY,
     )
+    flag = ai_devs.extract_flag(result)
+    if flag:
+        log.info("Flaga: %s", flag)
+        return True
+    log.warning("Brak flagi w odpowiedzi agenta: %s", result)
+    return False
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        sys.exit(0 if main() else 1)
+    except KeyboardInterrupt:
+        sys.exit(1)
+    except Exception as exc:
+        log.exception("Błąd: %s", exc)
+        sys.exit(1)

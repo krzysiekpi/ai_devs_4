@@ -22,9 +22,26 @@ ai_devs_4/
 │   ├── hub_tools.py            #   narzędzia do API kursu: lokalizacje, poziomy dostępu
 │   └── submit_tools.py        #   fabryka narzędzia submit_answer
 │
-└── week1/
-    ├── d1_people.py            # D1: filtrowanie CSV + tagowanie zawodów przez LLM
-    └── d2_findhim.py           # D2: agent śledczy — znajdź podejrzanego przy elektrowni
+├── week1/
+│   ├── d1_people.py            # D1: filtrowanie CSV + tagowanie zawodów przez LLM
+│   ├── d2_findhim.py           # D2: agent śledczy — znajdź podejrzanego przy elektrowni
+│   ├── d3_proxy.py             # D3: serwer Flask z sesyjną pamięcią agenta
+│   ├── d4_sendit.py            # D4: budowanie struktury danych z wyliczoną datą WDP
+│   └── d5_railway.py           # D5: zarządzanie połączeniami kolejowymi przez API
+│
+├── week2/
+│   ├── d1_categorize.py        # D1: klasyfikacja towarów DNG/NEU z limitem 100 tokenów
+│   ├── d2_electricity.py       # D2: solver łamigłówki elektrycznej 3×3 (model połączeń)
+│   ├── d3_failure.py           # D3: kompresja logów awarii elektrowni do ≤ 1500 tokenów
+│   ├── d4_mailbox.py           # D4: przeszukiwanie skrzynki zmail — data, hasło, kod SEC-
+│   └── d5_drone.py             # D5: sterowanie dronem — zniszczenie tamy w sektorze (2,4)
+│
+└── week3/
+    ├── d1_evaluation.py        # D1: detekcja anomalii w 9 999 odczytach sensorów (programistyczna + LLM)
+    ├── d2_firmware.py          # D2: agent shell — uruchomienie sterownika cooler.bin na zdalnej VM
+    ├── d3_reactor.py           # D3: greedy robot navigation — omijanie bloków reaktora
+    ├── d4_negotiations.py      # D4: serwer narzędzi dla agenta Centrali
+    └── d5_savethem.py          # D5: planowanie trasy do Skolwina — optymalna prędkość vs. zasoby
 ```
 
 ---
@@ -72,8 +89,19 @@ ANTHROPIC_API_KEY=sk-ant-...   # opcjonalnie, jeśli używasz Anthropic
 ### 5. Uruchom zadanie
 
 ```bash
+# Tydzień 1
 python -m week1.d1_people
 python -m week1.d2_findhim
+python -m week1.d3_proxy
+python -m week1.d4_sendit
+python -m week1.d5_railway
+
+# Tydzień 2
+python -m week2.d1_categorize
+python -m week2.d2_electricity
+python -m week2.d3_failure
+python -m week2.d4_mailbox
+python -m week2.d5_drone
 ```
 
 > ⚠️ Uruchamiaj przez `python -m` (jako moduł), nie `python week1/d1_people.py` — inaczej Python nie znajdzie lokalnych importów.
@@ -203,3 +231,16 @@ if __name__ == "__main__":
 |---------|-------|------|------|
 | 1 | D1 | `week1/d1_people.py` | Filtrowanie bazy osób + tagowanie zawodów przez LLM (structured output) |
 | 1 | D2 | `week1/d2_findhim.py` | Agent śledczy: identyfikacja podejrzanego przy elektrowni jądrowej |
+| 1 | D3 | `week1/d3_proxy.py` | Serwer Flask z sesyjną pamięcią agenta — proxy do API kursu |
+| 1 | D4 | `week1/d4_sendit.py` | Budowanie struktury danych z wyliczoną datą WDP |
+| 1 | D5 | `week1/d5_railway.py` | Zarządzanie połączeniami kolejowymi przez API kursu |
+| 2 | D1 | `week2/d1_categorize.py` | Klasyfikacja towarów DNG/NEU: limit 100 tokenów/prompt, LLM iteracyjnie poprawia prompt |
+| 2 | D2 | `week2/d2_electricity.py` | Puzzle elektryczne 3×3: model kształtów złączek, brute-force po przestrzeni rotacji |
+| 2 | D3 | `week2/d3_failure.py` | Kompresja logów awarii elektrowni do ≤ 1500 tokenów z priorytetyzacją CRIT > ERRO > WARN |
+| 2 | D4 | `week2/d4_mailbox.py` | Przeszukiwanie skrzynki zmail po paginacji — ekstrakcja daty, hasła i kodu SEC-[32] |
+| 2 | D5 | `week2/d5_drone.py` | Sterowanie dronem: analiza pikseli drone.png → tama w sektorze (2,4) → destroy + return |
+| 3 | D1 | `week3/d1_evaluation.py` | Detekcja anomalii sensorów: programistyczna weryfikacja zakresów + LLM klasyfikacja notatek (9 999 plików → 1 993 unikalnych notatek → 14 wywołań LLM) |
+| 3 | D2 | `week3/d2_firmware.py` | Agent shell: eksploracja zdalnej VM, rekonfiguracja settings.ini, uruchomienie cooler.bin |
+| 3 | D3 | `week3/d3_reactor.py` | Nawigacja robota przez reaktor: greedy algorithm (right/wait/left) na podstawie pozycji bloków i kierunku ruchu |
+| 3 | D4 | `week3/d4_negotiations.py` | Serwer narzędzi dla agenta Centrali: keyword search + LLM disambiguation na CSV, eksponowany przez ngrok |
+| 3 | D5 | `week3/d5_savethem.py` | Planowanie trasy do Skolwina: toolsearch → pojazd, mapa, zasoby → optymalna ścieżka (paliwo vs. jedzenie) |

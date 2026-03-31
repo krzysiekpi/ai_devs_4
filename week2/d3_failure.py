@@ -9,22 +9,21 @@ Zadanie wymaga:
 4. Iteracyjnego wysyłania z feedback'iem techników
 """
 
-import logging
-import sys
-import re
 import json
-import time
+import logging
+import re
+import sys
 
-import requests
-
-sys.path.insert(0, __import__("os").path.dirname(__import__("os").path.dirname(__import__("os").path.abspath(__file__))))
 import ai_devs
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s", datefmt="%H:%M:%S")
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(message)s",
+    datefmt="%H:%M:%S",
+)
 log = logging.getLogger(__name__)
 
 TASK = "failure"
-VERIFY_URL = ai_devs.VERIFY_URL
 
 # Systemy istotne dla elektrowni
 CRITICAL_SYSTEMS = {
@@ -73,10 +72,13 @@ def parse_log_line(line: str) -> dict | None:
         return None
 
     date, hour, minute, second, level, message = match.groups()
+    # Zero-padding godziny jest krytyczne dla poprawnego sortowania stringowego
+    # bez tego "9:00" > "12:00" jako string → błędna kolejność chronologiczna
+    time_str = f"{int(hour):02d}:{minute}"
     return {
         'date': date,
-        'time': f"{int(hour)}:{minute}",
-        'timestamp': f"{date} {int(hour)}:{minute:>02}:{second}",
+        'time': time_str,
+        'timestamp': f"{date} {time_str}:{second}",
         'level': level,
         'message': message,
         'original': line.strip()
@@ -120,11 +122,9 @@ def compress_message(parsed: dict) -> str:
 
 def fetch_logs() -> str:
     """Pobiera plik logów z huba."""
-    url = ai_devs.data_url("failure.log", ai_devs.API_KEY)
+    url = ai_devs.data_url("failure.log")
     log.info(f"Pobieranie logów: {url}")
-    resp = requests.get(url, timeout=30)
-    resp.raise_for_status()
-    return resp.text
+    return ai_devs.fetch_text(url)
 
 
 def estimate_tokens(text: str) -> int:
@@ -136,38 +136,9 @@ def submit_logs(logs_text: str, iteration: int = 1) -> dict:
     """Wysyła skompresowane logi do weryfikacji."""
     tokens = estimate_tokens(logs_text)
     log.info(f"Wysyłanie {iteration}. iteracji: {len(logs_text)} znaków, ~{tokens} tokenów")
-
-    payload = {
-        "apikey": ai_devs.API_KEY,
-        "task": TASK,
-        "answer": {
-            "logs": logs_text
-        }
-    }
-
-    try:
-        result = ai_devs.hub_post_with_retry(VERIFY_URL, payload)
-        log.info(f"Odpowiedź: {json.dumps(result, indent=2)}")
-        return result
-    except requests.exceptions.HTTPError as e:
-        # Spróbuj wciąż wydostać odpowiedź JSON nawet z błędem
-        try:
-            result = e.response.json()
-            log.error(f"API Error: {result}")
-            return result
-        except:
-            log.error(f"HTTP Error: {e}")
-            raise
-
-
-def extract_flag(response: dict) -> str | None:
-    """Wyciąga flagę z odpowiedzi."""
-    response_str = str(response)
-    if "FLG:" in response_str:
-        match = re.search(r'\{FLG:[^}]+\}', response_str)
-        if match:
-            return match.group()
-    return None
+    result = ai_devs.send_answer(TASK, {"logs": logs_text})
+    log.info(f"Odpowiedź: {json.dumps(result, indent=2)}")
+    return result
 
 
 def main():
@@ -236,12 +207,10 @@ def main():
     log.info("\n[4/4] Wysyłanie do Centrali...")
     result = submit_logs(final_logs, iteration=1)
 
-    flag = extract_flag(result)
+    flag = ai_devs.extract_flag(result)
     if flag:
-        print(f"\n{'='*60}")
-        print(f"FLAG: {flag}")
-        print(f"{'='*60}")
-        return flag
+        log.info("\n%s\nFLAGA: %s\n%s", "=" * 60, flag, "=" * 60)
+        return True
 
     # Jeśli brak flagi, sprawdź feedback
     feedback = result.get('message', '')
@@ -251,10 +220,9 @@ def main():
     if "brakuje" in feedback.lower() or "incomplete" in feedback.lower():
         log.info("\nIteracja 2: Dodawanie brakujących systemów...")
 
-        # Spróbuj dodać WARN events z mniejszymi ograniczeniami
         all_warns = [x for x in parsed_lines if x['level'] == 'WARN']
         extended_logs = compressed_logs + [compress_message(x) for x in all_warns]
-        extended_text = '\n'.join(extended_logs[:50])  # Limit do 50 zdarzeń
+        extended_text = '\n'.join(extended_logs[:50])
 
         tokens = estimate_tokens(extended_text)
         while tokens > 1500 and extended_logs:
@@ -265,19 +233,24 @@ def main():
         log.info(f"Iteracja 2: {len(extended_logs)} zdarzeń, ~{tokens} tokenów")
         result = submit_logs(extended_text, iteration=2)
 
-        flag = extract_flag(result)
+        flag = ai_devs.extract_flag(result)
         if flag:
-            print(f"\n{'='*60}")
-            print(f"FLAG: {flag}")
-            print(f"{'='*60}")
-            return flag
+            log.info("\n%s\nFLAGA: %s\n%s", "=" * 60, flag, "=" * 60)
+            return True
 
-    return None
+    return False
 
 
 if __name__ == "__main__":
-    result = main()
-    if result:
-        print(f"\nSukces: {result}")
-    else:
-        print("\nBrak flagi. Sprawdź logi dla szczegółów.")
+    try:
+        result = main()
+        if result:
+            log.info("Sukces: %s", result)
+        else:
+            log.warning("Brak flagi. Sprawdź logi dla szczegółów.")
+        sys.exit(0 if result else 1)
+    except KeyboardInterrupt:
+        sys.exit(1)
+    except Exception as exc:
+        log.exception("Błąd: %s", exc)
+        sys.exit(1)

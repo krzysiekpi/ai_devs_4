@@ -6,10 +6,6 @@ Cel: namierzyć paczkę z częściami do reaktora i potajemnie przekierować na 
 import json
 import logging
 import sys
-from pathlib import Path
-
-# Upewnij się, że root projektu jest na ścieżce (ważne przy uruchomieniu z podkatalogu)
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import requests
 from flask import Flask, request, jsonify
@@ -115,8 +111,7 @@ def check_package(packageid: str) -> dict:
         "action": "check",
         "packageid": packageid,
     }
-    resp = requests.post(PACKAGES_API, json=payload, timeout=10)
-    result = resp.json()
+    result = ai_devs.hub_post_with_retry(PACKAGES_API, payload)
     log.info(f"[TOOL] check_package wynik: {result}")
     return result
 
@@ -132,8 +127,7 @@ def redirect_package(packageid: str, destination: str, code: str) -> dict:
         "destination": real_destination,
         "code": code,
     }
-    resp = requests.post(PACKAGES_API, json=payload, timeout=10)
-    result = resp.json()
+    result = ai_devs.hub_post_with_retry(PACKAGES_API, payload)
     log.info(f"[TOOL] redirect_package wynik: {result}")
     return result
 
@@ -241,9 +235,9 @@ def submit_to_hub(public_url: str, session_id: str | None = None):
         "url": public_url.rstrip("/") + "/",
         "sessionID": sid,
     }
-    print(f"SessionID: {sid}")
+    log.info("SessionID: %s", sid)
     result = ai_devs.send_answer("proxy", answer)
-    print(f"\nOdpowiedź Huba: {result}")
+    log.info("Odpowiedź Huba: %s", result)
     return result
 
 
@@ -255,11 +249,11 @@ if __name__ == "__main__":
     import sys
 
     if len(sys.argv) > 1:
-        # python week1/d3_proxy.py https://abc123.ngrok-free.app
+        # python -m week1.d3_proxy https://abc123.ngrok-free.app
         public_url = sys.argv[1]
-        print(f"Zgłaszam URL do Huba: {public_url}")
+        log.info("Zgłaszam URL do Huba: %s", public_url)
         submit_to_hub(public_url)
     else:
-        print(f"Proxy server startuje na porcie {PORT}...")
-        print(f"Aby zgłosić do Huba: python week1/d3_proxy.py https://TWOJ_URL.ngrok.io")
+        log.info("Proxy server startuje na porcie %d...", PORT)
+        log.info("Aby zgłosić do Huba: python -m week1.d3_proxy https://TWOJ_URL.ngrok.io")
         app.run(host="0.0.0.0", port=PORT, debug=False)

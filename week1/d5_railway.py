@@ -11,7 +11,6 @@ Obsługa błędów HTTP (503, 429) delegowana do ai_devs.hub_post_with_retry().
 """
 
 import logging
-import re
 import sys
 
 import ai_devs
@@ -38,10 +37,9 @@ def call_api(action: str, extra: dict = None) -> dict:
     log.info(f"← {data}")
 
     # Wykryj flagę w odpowiedzi
-    if "{FLG:" in str(data):
-        match = re.search(r"\{FLG:[^}]+\}", str(data))
-        if match:
-            log.info(f"\n{'='*50}\n  FLAGA: {match.group()}\n{'='*50}\n")
+    flag = ai_devs.extract_flag(data)
+    if flag:
+        log.info("\n%s\n  FLAGA: %s\n%s", "=" * 50, flag, "=" * 50)
 
     return data
 
@@ -55,40 +53,61 @@ def safe_call(action: str, extra: dict = None) -> dict:
     return result
 
 
-def main():
+def main() -> bool:
     if not ai_devs.API_KEY:
         log.error("Brak AIDEVS_API_KEY w .env")
-        sys.exit(1)
+        return False
 
     log.info(f"Aktywacja trasy {ROUTE}")
     log.info("=" * 50)
 
+    responses = []
+
     log.info("Krok 0: sprawdzam aktualny status")
     status = safe_call("getstatus", {"route": ROUTE})
     log.info(f"Aktualny status: {status}")
+    responses.append(status)
 
     log.info("Krok 1: reconfigure")
     r1 = safe_call("reconfigure", {"route": ROUTE})
+    responses.append(r1)
     if not r1.get("ok"):
         log.error(f"reconfigure failed: {r1}")
-        sys.exit(1)
+        return False
 
     log.info("Krok 2: setstatus RTOPEN")
     r2 = safe_call("setstatus", {"route": ROUTE, "value": "RTOPEN"})
+    responses.append(r2)
     if not r2.get("ok"):
         log.error(f"setstatus failed: {r2}")
-        sys.exit(1)
+        return False
 
     log.info("Krok 3: save")
     r3 = safe_call("save", {"route": ROUTE})
+    responses.append(r3)
     log.info(f"Wynik save: {r3}")
 
     log.info("Sprawdzam finalny status")
     final = safe_call("getstatus", {"route": ROUTE})
+    responses.append(final)
     log.info(f"Finalny status: {final}")
 
     log.info("Gotowe!")
 
+    for resp in responses:
+        flag = ai_devs.extract_flag(resp)
+        if flag:
+            log.info("Flaga: %s", flag)
+            return True
+    log.warning("Brak flagi w odpowiedziach API.")
+    return False
+
 
 if __name__ == "__main__":
-    main()
+    try:
+        sys.exit(0 if main() else 1)
+    except KeyboardInterrupt:
+        sys.exit(1)
+    except Exception as exc:
+        log.exception("Błąd: %s", exc)
+        sys.exit(1)

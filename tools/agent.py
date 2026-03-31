@@ -15,8 +15,11 @@ Zmiana providera LLM = zmiana jednej linii:
     client=AnthropicClient()
 """
 import json
+import logging
 
 from llm.base import LLMClient
+
+log = logging.getLogger(__name__)
 
 MAX_ITERATIONS = 20
 
@@ -41,21 +44,21 @@ def run_agent(
     tools_schemas = [t["schema"] for t in tools_registry.values()]
     messages = [{"role": "system", "content": system_prompt}]
 
-    print("Agent startuje...\n")
+    log.info("Agent startuje...")
 
     for i in range(max_iterations):
         response = client.chat(messages=messages, tools=tools_schemas)
 
         # Model odpowiedział tekstem — nie chce wywoływać narzędzi
         if not response.tool_calls:
-            print(f"Agent zakończył bez {stop_tool}:\n{response.content}")
+            log.warning("Agent zakończył bez %s:\n%s", stop_tool, response.content)
             return None
 
         # Dodaj odpowiedź asystenta do historii (w formacie danego providera)
         messages.append(client.assistant_message(response.raw))
 
         for tool_call in response.tool_calls:
-            print(f"[{i+1}] Agent wywołuje: {tool_call.name}({tool_call.arguments})")
+            log.info("[%d] Agent wywołuje: %s(%s)", i + 1, tool_call.name, tool_call.arguments)
 
             # Guard: model mógł "zahallucynować" nazwę narzędzia — zamiast KeyError
             # zwracamy błąd do modelu, który może się poprawić w następnej iteracji.
@@ -64,7 +67,7 @@ def run_agent(
                     f"Nieznane narzędzie: '{tool_call.name}'. "
                     f"Dostępne: {list(tools_registry.keys())}"
                 )
-                print(f"     [UWAGA] {error_msg}")
+                log.warning("[UWAGA] %s", error_msg)
                 messages.append(
                     client.tool_result_message(
                         tool_call.id,
@@ -74,9 +77,15 @@ def run_agent(
                 continue
 
             handler = tools_registry[tool_call.name]["handler"]
-            result = handler(tool_call.arguments)
+            try:
+                result = handler(tool_call.arguments)
+            except Exception as exc:
+                # Handler rzucił wyjątek — zamiast crashować agenta, zwracamy
+                # błąd do LLM, który może spróbować innego podejścia
+                log.warning("[%d] Handler %s rzucił wyjątek: %s", i + 1, tool_call.name, exc)
+                result = {"error": f"Handler error: {exc}"}
 
-            print(f"     Wynik: {result}\n")
+            log.debug("Wynik: %s", result)
 
             # Dodaj wynik narzędzia do historii
             messages.append(
@@ -88,8 +97,8 @@ def run_agent(
 
             # stop_tool bez błędu = sukces, kończymy
             if tool_call.name == stop_tool and "error" not in result:
-                print("Agent zakończył zadanie.")
+                log.info("Agent zakończył zadanie.")
                 return result
 
-    print(f"Osiągnięto limit {max_iterations} iteracji.")
+    log.warning("Osiągnięto limit %d iteracji.", max_iterations)
     return None

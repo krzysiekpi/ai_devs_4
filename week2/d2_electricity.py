@@ -23,13 +23,9 @@ External connections:
 
 import itertools
 import logging
-import re
 import sys
 import time
 
-import requests
-
-sys.path.insert(0, __import__("os").path.dirname(__import__("os").path.dirname(__import__("os").path.abspath(__file__))))
 import ai_devs
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s", datefmt="%H:%M:%S")
@@ -148,11 +144,9 @@ def solve_puzzle(initial_grid: list[list[int]]) -> list[int] | None:
 # ============================================================================
 
 def fetch_current_state() -> list[list[int]]:
-    url = ai_devs.data_url("electricity.json", ai_devs.API_KEY)
+    url = ai_devs.data_url("electricity.json")
     log.info(f"Fetching state: {url}")
-    resp = requests.get(url, timeout=10)
-    resp.raise_for_status()
-    data = resp.json()
+    data = ai_devs.fetch_json(url)
     log.info(f"Current state: {data}")
     return data
 
@@ -160,8 +154,8 @@ def fetch_current_state() -> list[list[int]]:
 def reset_puzzle():
     url = f"https://hub.ag3nts.org/data/{ai_devs.API_KEY}/electricity.png?reset=1"
     log.info("Resetting puzzle...")
-    resp = requests.get(url, timeout=15)
-    log.info(f"Reset status: {resp.status_code}")
+    ai_devs.fetch_bytes(url)
+    log.info("Reset done")
 
 
 def apply_rotation(position: str) -> dict:
@@ -175,23 +169,15 @@ def apply_rotation(position: str) -> dict:
     return result
 
 
-def check_for_flag(result: dict) -> str | None:
-    msg = str(result)
-    if "FLG:" in msg:
-        match = re.search(r"\{FLG:[^}]+\}", msg)
-        if match:
-            return match.group()
-    return None
-
 
 # ============================================================================
 # Main
 # ============================================================================
 
-def main():
+def main() -> bool:
     if not ai_devs.API_KEY:
         log.error("Missing AIDEVS_API_KEY")
-        sys.exit(1)
+        return False
 
     log.info("=" * 60)
     log.info("Electricity Puzzle Solver")
@@ -209,11 +195,10 @@ def main():
     rotations = solve_puzzle(grid)
     if rotations is None:
         log.error("No solution found!")
-        sys.exit(1)
+        return False
 
     # Step 4: Apply rotations
     positions = ["1x1", "1x2", "1x3", "2x1", "2x2", "2x3", "3x1", "3x2", "3x3"]
-    flag = None
 
     for idx, rot_count in enumerate(rotations):
         if rot_count == 0:
@@ -222,26 +207,30 @@ def main():
         for r in range(rot_count):
             time.sleep(1)
             result = apply_rotation(pos)
-            flag = check_for_flag(result)
+            flag = ai_devs.extract_flag(result)
             if flag:
-                print(f"\n{'='*60}")
-                print(f"FLAG: {flag}")
-                print(f"{'='*60}")
-                return flag
+                log.info("Flaga: %s", flag)
+                return True
 
     # Verify final state
-    if not flag:
-        log.info("All rotations applied, checking final state...")
-        time.sleep(1)
-        final = fetch_current_state()
-        log.info(f"Final state: {final}")
+    log.info("All rotations applied, checking final state...")
+    time.sleep(1)
+    final = fetch_current_state()
+    log.info(f"Final state: {final}")
+    flag = ai_devs.extract_flag(final)
+    if flag:
+        log.info("Flaga: %s", flag)
+        return True
 
-    return flag
+    log.warning("Brak flagi po zastosowaniu rotacji.")
+    return False
 
 
 if __name__ == "__main__":
-    result = main()
-    if result:
-        print(f"\nFinal result: {result}")
-    else:
-        print("\nNo flag captured.")
+    try:
+        sys.exit(0 if main() else 1)
+    except KeyboardInterrupt:
+        sys.exit(1)
+    except Exception as exc:
+        log.exception("Błąd: %s", exc)
+        sys.exit(1)

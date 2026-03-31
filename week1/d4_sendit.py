@@ -14,11 +14,17 @@ Analiza:
 """
 
 import datetime
+import logging
 import sys
-import os
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import ai_devs
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(message)s",
+    datefmt="%H:%M:%S",
+)
+log = logging.getLogger(__name__)
 
 
 def build_declaration() -> str:
@@ -52,16 +58,24 @@ def build_declaration() -> str:
     return declaration
 
 
-def main():
+def main() -> bool:
     declaration = build_declaration()
-    print("=== DEKLARACJA ===")
-    print(declaration)
-    print("==================")
+    log.info("=== DEKLARACJA ===\n%s\n==================", declaration)
 
-    answer = {"declaration": declaration}
-    result = ai_devs.send_answer("sendit", answer)
-    print(f"Wynik: {result}")
+    result = ai_devs.send_answer("sendit", {"declaration": declaration})
+    flag = ai_devs.extract_flag(result)
+    if flag:
+        log.info("Flaga: %s", flag)
+        return True
+    log.warning("Brak flagi: %s", result)
+    return False
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        sys.exit(0 if main() else 1)
+    except KeyboardInterrupt:
+        sys.exit(1)
+    except Exception as exc:
+        log.exception("Błąd: %s", exc)
+        sys.exit(1)

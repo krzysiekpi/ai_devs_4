@@ -12,9 +12,14 @@ dependencies = [
     "python-dotenv>=1.0.0",
     "requests>=2.31.0",
     "flask>=3.0.0",
+    "pyngrok>=7.0.0",
 ]
 
 [tool.setuptools.packages.find]
 # Automatycznie znajdź wszystkie paczki (katalogi z __init__.py)
 where = ["."]
 exclude = [".venv*", "common*"]
+
+[tool.setuptools]
+# Moduły najwyższego poziomu (pliki .py bez katalogu)
+py-modules = ["ai_devs"]

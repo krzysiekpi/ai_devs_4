@@ -3,12 +3,23 @@ Tydzień 1, Dzień 1 – zadanie people
 Znajdź mężczyzn z Grudziądza w wieku 20-40 pracujących w transporcie.
 """
 import json
+import logging
+import sys
+from datetime import datetime
 
 import ai_devs
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(message)s",
+    datefmt="%H:%M:%S",
+)
 from llm.openai_client import OpenAIClient
 from llm.base import LLMClient
 
-CURRENT_YEAR = 2026
+log = logging.getLogger(__name__)
+
+CURRENT_YEAR = datetime.now().year  # nie hardcodujemy — obliczamy dynamicznie
 MIN_AGE = 20
 MAX_AGE = 40
 
@@ -106,16 +117,16 @@ def get_suspects(client: LLMClient | None = None) -> list[dict]:
 
 
 def main():
-    print("Pobieranie danych...")
+    log.info("Pobieranie danych...")
     people = ai_devs.fetch_csv(ai_devs.data_url("people.csv"))
     filtered = filter_people(people)
-    print(f"Filtracja (M, Grudziądz, wiek {MIN_AGE}-{MAX_AGE}): {len(filtered)} osób")
+    log.info(f"Filtracja (M, Grudziądz, wiek {MIN_AGE}-{MAX_AGE}): {len(filtered)} osób")
 
     if not filtered:
-        print("Brak osób spełniających kryteria.")
-        return
+        log.warning("Brak osób spełniających kryteria.")
+        return False
 
-    print("Tagowanie zawodów przez LLM...")
+    log.info("Tagowanie zawodów przez LLM...")
     tags_list = tag_jobs_batch(filtered)
 
     answer = [
@@ -131,15 +142,27 @@ def main():
         if "transport" in tags
     ]
 
-    print(f"Osoby z tagiem 'transport': {len(answer)}")
-    print(json.dumps(answer, ensure_ascii=False, indent=2))
+    log.info(f"Osoby z tagiem 'transport': {len(answer)}")
+    log.info(json.dumps(answer, ensure_ascii=False, indent=2))
 
     if not answer:
-        print("Brak osób z tagiem transport — nie wysyłam odpowiedzi.")
-        return
+        log.warning("Brak osób z tagiem transport — nie wysyłam odpowiedzi.")
+        return False
 
-    ai_devs.send_answer("people", answer)
+    result = ai_devs.send_answer("people", answer)
+    flag = ai_devs.extract_flag(result)
+    if flag:
+        log.info("Flaga: %s", flag)
+        return True
+    log.warning("Brak flagi: %s", result)
+    return False
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        sys.exit(0 if main() else 1)
+    except KeyboardInterrupt:
+        sys.exit(1)
+    except Exception as exc:
+        log.exception("Błąd: %s", exc)
+        sys.exit(1)
