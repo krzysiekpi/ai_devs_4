@@ -245,3 +245,4 @@ if __name__ == "__main__":
 | 3 | D4 | `week3/d4_negotiations.py` | Serwer narzędzi dla agenta Centrali: keyword search + LLM disambiguation na CSV, eksponowany przez ngrok |
 | 3 | D5 | `week3/d5_savethem.py` | Planowanie trasy do Skolwina: toolsearch → pojazd, mapa, zasoby → optymalna ścieżka (paliwo vs. jedzenie) |
 | 4 | D1 | `week4/d1_okoeditor.py` | Modyfikacja systemu OKO przez API: zmiana klasyfikacji raportu, zaznaczenie zadania, dodanie incydentu |
+| 4 | D2 | `week4/d2_windpower.py` | Harmonogram turbiny wiatrowej: analiza prognozy, ochrona przed wichurą, optymalny slot produkcji energii (limit 40s) |
