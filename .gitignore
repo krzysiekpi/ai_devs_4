@@ -10,3 +10,6 @@ dist/
 build/
 .pytest_cache/
 week3/_cache/
+week4/_cache/
+week5/_cache/
+node_modules/

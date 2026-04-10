@@ -246,3 +246,8 @@ if __name__ == "__main__":
 | 3 | D5 | `week3/d5_savethem.py` | Planowanie trasy do Skolwina: toolsearch → pojazd, mapa, zasoby → optymalna ścieżka (paliwo vs. jedzenie) |
 | 4 | D1 | `week4/d1_okoeditor.py` | Modyfikacja systemu OKO przez API: zmiana klasyfikacji raportu, zaznaczenie zadania, dodanie incydentu |
 | 4 | D2 | `week4/d2_windpower.py` | Harmonogram turbiny wiatrowej: analiza prognozy, ochrona przed wichurą, optymalny slot produkcji energii (limit 40s) |
+| 4 | D3 | `week4/d3_domatowo.py` | Akcja ewakuacyjna w Domatowie: analiza mapy 11x11, trasowanie transporterem, inspekcja bloków, wezwanie helikoptera (300pt budżet) |
+| 4 | D4 | `week4/d4_filesystem.py` | Wirtualny system plików: analiza notatek Natana → /miasta (JSON zapotrzebowania), /osoby (zarządcy + linki), /towary (sprzedawcy) — batch w 1 requescie |
+| 4 | D5 | `week4/d5_foodwarehouse.py` | Magazyn żywności: zapytania do SQLite (tabele, użytkownicy, kody destination), generowanie podpisów SHA1, tworzenie zamówień dla miast z food4cities.json |
+| 5 | D1 | `week5/d1_radiomonitoring.py` | Nasłuch radiowy: start→listen loop→router (tekst/JSON/binarka)→analiza LLM→transmit raportu (cityName, cityArea, warehousesCount, phoneNumber) |
+| 5 | D2 | `week5/d2_phonecall.py` | Rozmowa audio z operatorem: TTS→wysłanie audio→transkrypcja odpowiedzi→identyfikacja przejezdnej drogi→wyłączenie monitoringu ⚠️ WIP - TTS detection issue |
